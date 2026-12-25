@@ -1,0 +1,132 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout plugin repo
+        uses: actions/checkout@v4
+
+      - name: Checkout upstream iCode host
+        uses: actions/checkout@v4
+        with:
+          repository: openJiuwen-ai/iCode
+          path: _icode_host
+          fetch-depth: 1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Python 3.14.10
+        run: uv python install 3.14.10
+
+      - name: Sync iCode host dev environment
+        working-directory: _icode_host
+        run: uv sync
+
+      - name: Install Rust stable toolchain (Windows tests)
+        if: runner.os == 'Windows'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts (Windows tests)
+        if: runner.os == 'Windows'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/browser-js
+
+      - name: Build release helper binary (Windows tests)
+        if: runner.os == 'Windows'
+        run: cargo build --locked --release --manifest-path native/browser-js/Cargo.toml
+
+      - name: Validate and inspect plugin manifest (clean repo tree)
+        shell: bash
+        run: |
+          TMP_TREE="$(mktemp -d)"
+          git archive HEAD | tar -x -C "$TMP_TREE"
+          TARGET_DIR="$TMP_TREE"
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            TARGET_DIR="$(cygpath -w "$TMP_TREE")"
+          fi
+          uv run --project _icode_host --no-sync icode plugin validate "$TARGET_DIR"
+          uv run --project _icode_host --no-sync icode plugin inspect "$TARGET_DIR"
+          rm -rf "$TMP_TREE"
+
+      - name: Ruff format and lint
+        run: |
+          uv run --project _icode_host --no-sync ruff format --check icode_browser_use tests
+          uv run --project _icode_host --no-sync ruff check --no-cache --no-fix icode_browser_use tests
+
+      - name: Type check across Linux, macOS, and Windows
+        shell: bash
+        run: |
+          for plat in linux darwin win32; do
+            uv run --project _icode_host --no-sync ty check --error-on-warning --python-platform "$plat" --extra-search-path . icode_browser_use
+          done
+
+      - name: Run plugin test suite
+        shell: bash
+        run: |
+          HOST_SRC="$(cd _icode_host/src && pwd)"
+          REPO_ROOT="$(pwd)"
+          TMP_CACHE="$(mktemp -d)"
+          CACHE_DIR="$TMP_CACHE"
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            export PYTHONPATH="$(cygpath -w "$REPO_ROOT");$(cygpath -w "$HOST_SRC")"
+            CACHE_DIR="$(cygpath -w "$TMP_CACHE")"
+          else
+            export PYTHONPATH="${REPO_ROOT}:${HOST_SRC}"
+          fi
+          uv run --project _icode_host --no-sync pytest tests -c pyproject.toml -o "cache_dir=${CACHE_DIR}" -m "not integration and not gc_calibration" -W error::pytest.PytestUnraisableExceptionWarning -W error::RuntimeWarning -q
+          rm -rf "$TMP_CACHE"
+
+  rust-windows:
+    name: Rust Native Helper (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout plugin repo
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/browser-js
+
+      - name: Cargo fmt, clippy, and unit tests
+        run: |
+          cargo fmt --check --manifest-path native/browser-js/Cargo.toml
+          cargo clippy --locked --all-targets --manifest-path native/browser-js/Cargo.toml -- -D warnings
+          cargo test --locked --manifest-path native/browser-js/Cargo.toml
+
+      - name: Build release helper binary
+        run: cargo build --locked --release --manifest-path native/browser-js/Cargo.toml
+
+      - name: Upload Windows helper artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-browser-js-helper
+          path: native/browser-js/target/release/browser-js-helper.exe

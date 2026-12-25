@@ -1,0 +1,43 @@
+[project]
+name = "icode-browser-use"
+version = "0.3.0"
+description = "Scoped short JavaScript execution in a Windows L2 AppContainer sandbox over Python CDP."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.14"
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/yun1091724578/icode-browser-use"
+Repository = "https://github.com/yun1091724578/icode-browser-use"
+Issues = "https://github.com/yun1091724578/icode-browser-use/issues"
+
+[project.entry-points."chrys.extensions"]
+browser = "icode_browser_use:extension"
+
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["icode_browser_use"]
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
+    "pyyaml==6.0.4",
+    "ruff==0.17.3",
+    "ty==0.0.95",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 120
+target-version = "py314"

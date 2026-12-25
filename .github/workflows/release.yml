@@ -1,0 +1,81 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build Windows Helper & Plugin Archive
+    runs-on: windows-latest
+    steps:
+      - name: Checkout plugin repo
+        uses: actions/checkout@v4
+
+      - name: Checkout upstream iCode host
+        uses: actions/checkout@v4
+        with:
+          repository: openJiuwen-ai/iCode
+          path: _icode_host
+          fetch-depth: 1
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/browser-js
+
+      - name: Build release Windows helper
+        run: cargo build --locked --release --manifest-path native/browser-js/Cargo.toml
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Pack clean plugin archive and checksums
+        shell: pwsh
+        run: |
+          uv python install 3.14.10
+          $tag = if ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } else { "v0.3.0" }
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Copy-Item native/browser-js/target/release/browser-js-helper.exe dist/browser-js-helper-win-x86_64.exe -Force
+          $tmpTree = Join-Path $env:RUNNER_TEMP "browser-use-clean"
+          if (Test-Path $tmpTree) { Remove-Item -Recurse -Force $tmpTree }
+          New-Item -ItemType Directory -Path $tmpTree -Force | Out-Null
+          $tarPath = Join-Path $env:RUNNER_TEMP "browser-use-clean.tar"
+          git archive --format=tar -o $tarPath HEAD
+          tar -xf $tarPath -C $tmpTree
+          Push-Location _icode_host
+          uv sync
+          $archiveOut = Join-Path (Resolve-Path ..\dist).Path "icode-browser-use-$tag.icode-plugin.zip"
+          uv run --no-sync icode plugin pack $tmpTree --out $archiveOut
+          Pop-Location
+          $lines = Get-ChildItem dist -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          }
+          $lines | Set-Content -Path dist/SHA256SUMS.txt -Encoding utf8NoBOM
+          Get-Content dist/SHA256SUMS.txt
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts
+          path: dist/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release create $tag dist/browser-js-helper-win-x86_64.exe dist/*.icode-plugin.zip dist/SHA256SUMS.txt `
+            --title "icode-browser-use $tag" `
+            --generate-notes
