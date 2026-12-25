@@ -103,7 +103,10 @@ fn read_bounded_line<R: BufRead>(reader: &mut R, limit: usize) -> io::Result<Opt
         if let Some(pos) = available.iter().position(|&b| b == b'\n') {
             let take = pos + 1;
             if buf.len() + pos > limit {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "frame exceeds 256 KiB limit"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "frame exceeds 256 KiB limit",
+                ));
             }
             buf.extend_from_slice(&available[..pos]);
             reader.consume(take);
@@ -116,7 +119,10 @@ fn read_bounded_line<R: BufRead>(reader: &mut R, limit: usize) -> io::Result<Opt
         }
         let n = available.len();
         if buf.len() + n > limit {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "frame exceeds 256 KiB limit"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "frame exceeds 256 KiB limit",
+            ));
         }
         buf.extend_from_slice(available);
         reader.consume(n);
@@ -127,7 +133,10 @@ fn write_json_line(payload: &JsonValue) -> io::Result<()> {
     let mut bytes = serde_json::to_vec(payload)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
     if bytes.len() > MAX_FRAME_BYTES {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "outgoing frame exceeds 256 KiB limit"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "outgoing frame exceeds 256 KiB limit",
+        ));
     }
     bytes.push(b'\n');
     let stdout = io::stdout();
@@ -155,7 +164,10 @@ fn spawn_reader(cancel_flag: Arc<AtomicBool>) -> mpsc::Receiver<ReaderEvent> {
                     match serde_json::from_str::<HostFrame>(&line) {
                         Ok(HostFrame::Cancel { v, run }) => {
                             cancel_flag.store(true, Ordering::SeqCst);
-                            if tx.send(ReaderEvent::Frame(HostFrame::Cancel { v, run })).is_err() {
+                            if tx
+                                .send(ReaderEvent::Frame(HostFrame::Cancel { v, run }))
+                                .is_err()
+                            {
                                 break;
                             }
                         }
@@ -193,7 +205,10 @@ fn perform_rpc(
 
     let mut st = state.lock().map_err(|_| "bridge_poisoned".to_string())?;
     if st.aborted {
-        return Err(st.abort_reason.clone().unwrap_or_else(|| "run_aborted".to_string()));
+        return Err(st
+            .abort_reason
+            .clone()
+            .unwrap_or_else(|| "run_aborted".to_string()));
     }
     if st.cancel_flag.load(Ordering::SeqCst) {
         st.aborted = true;
@@ -440,7 +455,9 @@ const BOOTSTRAP_JS: &str = r#"
 "#;
 
 thread_local! {
+    #[allow(clippy::missing_const_for_thread_local)] // Already uses const { ... }; clippy 1.98 false positive.
     static ACTIVE_BRIDGE: RefCell<Option<Arc<Mutex<BridgeState>>>> = const { RefCell::new(None) };
+    #[allow(clippy::missing_const_for_thread_local)] // Already uses const { ... }; clippy 1.98 false positive.
     static ACTIVE_ENTRY_PROMISE: RefCell<Option<JsPromise>> = const { RefCell::new(None) };
 }
 
@@ -454,10 +471,10 @@ impl Drop for EntryPromiseGuard {
 }
 
 fn format_js_error(err: JsError, context: &mut Context) -> String {
-    if let Ok(val) = err.clone().into_opaque(context) {
-        if let Ok(s) = val.to_string(context) {
-            return s.to_std_string_escaped();
-        }
+    if let Ok(val) = err.clone().into_opaque(context)
+        && let Ok(s) = val.to_string(context)
+    {
+        return s.to_std_string_escaped();
     }
     err.to_string()
 }
@@ -469,7 +486,10 @@ fn value_to_json(val: &JsValue, context: &mut Context) -> Result<JsonValue, Stri
     match val.to_json(context) {
         Ok(Some(v)) => Ok(v),
         Ok(None) => Ok(JsonValue::Null),
-        Err(err) => Err(format!("result_not_serializable: {}", format_js_error(err, context))),
+        Err(err) => Err(format!(
+            "result_not_serializable: {}",
+            format_js_error(err, context)
+        )),
     }
 }
 
@@ -491,9 +511,15 @@ fn execute_run(
         }
     };
 
-    context.runtime_limits_mut().set_recursion_limit(MAX_RECURSION_LIMIT);
-    context.runtime_limits_mut().set_stack_size_limit(MAX_STACK_SIZE_LIMIT);
-    context.runtime_limits_mut().set_loop_iteration_limit(MAX_LOOP_ITERATIONS);
+    context
+        .runtime_limits_mut()
+        .set_recursion_limit(MAX_RECURSION_LIMIT);
+    context
+        .runtime_limits_mut()
+        .set_stack_size_limit(MAX_STACK_SIZE_LIMIT);
+    context
+        .runtime_limits_mut()
+        .set_loop_iteration_limit(MAX_LOOP_ITERATIONS);
 
     let bridge = Arc::new(Mutex::new(BridgeState {
         run_id: run_id.clone(),
@@ -518,51 +544,64 @@ fn execute_run(
     }
     let _guard = BridgeGuard;
 
-    let rpc_fn = NativeFunction::from_copy_closure(
-        |_this, args, ctx| -> JsResult<JsValue> {
-            // B1: revoke all new proxy calls the instant the async entry promise settles
-            // (Fulfilled or Rejected), before queued microtask callbacks can write.
-            let settled = ACTIVE_ENTRY_PROMISE.with(|slot| {
-                slot.borrow()
-                    .as_ref()
-                    .is_some_and(|p| !matches!(p.state(), boa_engine::builtins::promise::PromiseState::Pending))
-            });
-            if settled {
-                return Ok(JsValue::from(js_string!(
+    let rpc_fn = NativeFunction::from_copy_closure(|_this, args, ctx| -> JsResult<JsValue> {
+        // B1: revoke all new proxy calls the instant the async entry promise settles
+        // (Fulfilled or Rejected), before queued microtask callbacks can write.
+        let settled = ACTIVE_ENTRY_PROMISE.with(|slot| {
+            slot.borrow().as_ref().is_some_and(|p| {
+                !matches!(
+                    p.state(),
+                    boa_engine::builtins::promise::PromiseState::Pending
+                )
+            })
+        });
+        if settled {
+            return Ok(JsValue::from(js_string!(
                     json!({
                         "ok": false,
                         "error": "entry_settled: script entry already settled; new proxy calls are forbidden"
                     })
                     .to_string()
                 )));
+        }
+        let method = args
+            .first()
+            .map(|v| v.to_string(ctx))
+            .transpose()?
+            .map(|s| s.to_std_string_escaped())
+            .unwrap_or_default();
+        let handle_i64 = args
+            .get(1)
+            .and_then(|v| v.as_number())
+            .map(|n| n as i64)
+            .unwrap_or(-1);
+        let args_json = args
+            .get(2)
+            .map(|v| v.to_string(ctx))
+            .transpose()?
+            .map(|s| s.to_std_string_escaped())
+            .unwrap_or_else(|| "{}".to_string());
+        let h = if handle_i64 > 0 {
+            Some(handle_i64 as u64)
+        } else {
+            None
+        };
+        let res = ACTIVE_BRIDGE.with(|slot| {
+            let maybe = slot.borrow().clone();
+            match maybe {
+                Some(br) => perform_rpc(&br, method, h, args_json),
+                None => Err("bridge_unavailable".to_string()),
             }
-            let method = args
-                .first()
-                .map(|v| v.to_string(ctx))
-                .transpose()?
-                .map(|s| s.to_std_string_escaped())
-                .unwrap_or_default();
-            let handle_i64 = args.get(1).and_then(|v| v.as_number()).map(|n| n as i64).unwrap_or(-1);
-            let args_json = args
-                .get(2)
-                .map(|v| v.to_string(ctx))
-                .transpose()?
-                .map(|s| s.to_std_string_escaped())
-                .unwrap_or_else(|| "{}".to_string());
-            let h = if handle_i64 > 0 { Some(handle_i64 as u64) } else { None };
-            let res = ACTIVE_BRIDGE.with(|slot| {
-                let maybe = slot.borrow().clone();
-                match maybe {
-                    Some(br) => perform_rpc(&br, method, h, args_json),
-                    None => Err("bridge_unavailable".to_string()),
-                }
-            });
-            match res {
-                Ok(v) => Ok(JsValue::from(js_string!(json!({"ok": true, "value": v}).to_string()))),
-                Err(e) => Ok(JsValue::from(js_string!(json!({"ok": false, "error": e}).to_string()))),
-            }
-        },
-    );
+        });
+        match res {
+            Ok(v) => Ok(JsValue::from(js_string!(
+                json!({"ok": true, "value": v}).to_string()
+            ))),
+            Err(e) => Ok(JsValue::from(js_string!(
+                json!({"ok": false, "error": e}).to_string()
+            ))),
+        }
+    });
     let rpc_val = JsValue::from(rpc_fn.to_js_function(context.realm()));
 
     let bootstrap_fn = match context.eval(Source::from_bytes(BOOTSTRAP_JS.as_bytes())) {
@@ -576,7 +615,11 @@ fn execute_run(
         return json!({"v": PROTOCOL_VERSION, "op": "error", "run": run_id, "code": "bootstrap_failed", "error": "bootstrap not callable"});
     };
 
-    let env_val = match bootstrap_obj.call(&JsValue::undefined(), &[rpc_val, JsValue::from(readonly)], &mut context) {
+    let env_val = match bootstrap_obj.call(
+        &JsValue::undefined(),
+        &[rpc_val, JsValue::from(readonly)],
+        &mut context,
+    ) {
         Ok(v) => v,
         Err(err) => {
             let msg = format_js_error(err, &mut context);
@@ -629,7 +672,10 @@ fn execute_run(
         return json!({"v": PROTOCOL_VERSION, "op": "error", "run": run_id, "code": "runtime_error", "error": "expected JsPromise"});
     };
 
-    if matches!(promise.state(), boa_engine::builtins::promise::PromiseState::Pending) {
+    if matches!(
+        promise.state(),
+        boa_engine::builtins::promise::PromiseState::Pending
+    ) {
         ACTIVE_ENTRY_PROMISE.with(|slot| {
             *slot.borrow_mut() = Some(promise.clone());
         });
@@ -645,10 +691,14 @@ fn execute_run(
     }
 
     match promise.state() {
-        boa_engine::builtins::promise::PromiseState::Fulfilled(val) => match value_to_json(&val, &mut context) {
-            Ok(j) => json!({"v": PROTOCOL_VERSION, "op": "done", "run": run_id, "value": j}),
-            Err(e) => json!({"v": PROTOCOL_VERSION, "op": "error", "run": run_id, "code": "result_error", "error": e}),
-        },
+        boa_engine::builtins::promise::PromiseState::Fulfilled(val) => {
+            match value_to_json(&val, &mut context) {
+                Ok(j) => json!({"v": PROTOCOL_VERSION, "op": "done", "run": run_id, "value": j}),
+                Err(e) => {
+                    json!({"v": PROTOCOL_VERSION, "op": "error", "run": run_id, "code": "result_error", "error": e})
+                }
+            }
+        }
         boa_engine::builtins::promise::PromiseState::Rejected(reason) => {
             let msg = reason
                 .to_string(&mut context)
@@ -660,7 +710,9 @@ fn execute_run(
                 "timeout".to_string()
             } else if let Ok(st) = bridge.lock() {
                 if st.aborted {
-                    st.abort_reason.clone().unwrap_or_else(|| "runtime_error".to_string())
+                    st.abort_reason
+                        .clone()
+                        .unwrap_or_else(|| "runtime_error".to_string())
                 } else {
                     "runtime_error".to_string()
                 }
@@ -694,7 +746,9 @@ fn main() {
             }
         }
         _ => {
-            let _ = write_json_line(&json!({"v": PROTOCOL_VERSION, "op": "error", "code": "handshake_failed", "error": "expected hello v1"}));
+            let _ = write_json_line(
+                &json!({"v": PROTOCOL_VERSION, "op": "error", "code": "handshake_failed", "error": "expected hello v1"}),
+            );
             std::process::exit(2);
         }
     }
@@ -728,7 +782,9 @@ fn main() {
             std::process::exit(0);
         }
         _ => {
-            let _ = write_json_line(&json!({"v": PROTOCOL_VERSION, "op": "error", "code": "protocol_error", "error": "expected run v1"}));
+            let _ = write_json_line(
+                &json!({"v": PROTOCOL_VERSION, "op": "error", "code": "protocol_error", "error": "expected run v1"}),
+            );
             std::process::exit(2);
         }
     }

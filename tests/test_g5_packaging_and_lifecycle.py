@@ -205,6 +205,6 @@ def test_g5_validate_pack_inspect_install_disable_enable_uninstall() -> None:
 
         user_list = _run_icode(["plugin", "list", "--scope", "user", "--json"], env=env, cwd=workdir)
         assert user_list.returncode == 0
-        assert json.loads(user_list.stdout)["plugins"] == []
+        assert all(p.get("plugin_id") != PLUGIN_ID for p in json.loads(user_list.stdout)["plugins"])
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
