@@ -67,7 +67,7 @@ def test_g5_validate_pack_inspect_install_disable_enable_uninstall() -> None:
     if importlib.util.find_spec("chrys") is None:
         pytest.skip("iCode host package (chrys) is not installed in this Python environment.")
     env = dict(os.environ)
-    workdir = Path(tempfile.mkdtemp(prefix="icode-g5-pack-"))
+    workdir = Path(tempfile.mkdtemp(prefix="icode-g5-pack-")).resolve()
     clean_pkg = workdir / "clean_pkg"
     zip_path = workdir / "browser-use.icode-plugin.zip"
     try:
