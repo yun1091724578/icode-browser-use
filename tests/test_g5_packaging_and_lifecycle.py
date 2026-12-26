@@ -22,6 +22,7 @@ HELPER_EXE = REPO_ROOT / "native" / "browser-js" / "target" / "release" / "brows
 _IGNORE = shutil.ignore_patterns(
     ".git",
     ".venv",
+    "_icode_host",
     "target",
     "__pycache__",
     ".pytest_cache",
@@ -86,67 +87,71 @@ def test_g5_validate_pack_inspect_install_disable_enable_uninstall() -> None:
         assert inspected.returncode == 0, f"{inspected.stdout}\n{inspected.stderr}"
         meta = json.loads(inspected.stdout)
         assert "0.3.0" in json.dumps(meta)
+        comps = {c["id"]: c for c in meta["manifest"]["components"]}
+        assert comps["skill/browser"]["supported"] is True
+        assert comps["extension/browser"]["supported"] is (sys.platform == "win32")
 
         _apply_plan(
             ["plugin", "install", str(zip_path), "--scope", "workdir", "-C", str(workdir), "--select", "skill/browser"],
             env=env,
             cwd=workdir,
         )
-        # Zero-config attach: bundled exec/helper resolves without --bind-input.
-        _apply_plan(
-            [
-                "plugin",
-                "configure",
-                PLUGIN_ID,
-                "--scope",
-                "workdir",
-                "-C",
-                str(workdir),
-                "--consumer",
-                "Code",
-                "--attach",
-                "extensions=extension/browser",
-            ],
-            env=env,
-            cwd=workdir,
-        )
+        if sys.platform == "win32":
+            # Zero-config attach: bundled exec/helper resolves without --bind-input.
+            _apply_plan(
+                [
+                    "plugin",
+                    "configure",
+                    PLUGIN_ID,
+                    "--scope",
+                    "workdir",
+                    "-C",
+                    str(workdir),
+                    "--consumer",
+                    "Code",
+                    "--attach",
+                    "extensions=extension/browser",
+                ],
+                env=env,
+                cwd=workdir,
+            )
 
-        # Optional developer override (--bind-input helper=...) and --unset-input still work.
-        helper_path = HELPER_EXE.resolve()
-        if not helper_path.is_file():
-            helper_path = workdir / "placeholder-helper.exe"
-            helper_path.write_bytes(b"placeholder")
-        helper_json = json.dumps(str(helper_path))
-        _apply_plan(
-            [
-                "plugin",
-                "configure",
-                PLUGIN_ID,
-                "--scope",
-                "workdir",
-                "-C",
-                str(workdir),
-                "--bind-input",
-                f"helper={helper_json}",
-            ],
-            env=env,
-            cwd=workdir,
-        )
-        _apply_plan(
-            [
-                "plugin",
-                "configure",
-                PLUGIN_ID,
-                "--scope",
-                "workdir",
-                "-C",
-                str(workdir),
-                "--unset-input",
-                "helper",
-            ],
-            env=env,
-            cwd=workdir,
-        )
+            # Optional developer override (--bind-input helper=...) and --unset-input still work.
+            helper_path = HELPER_EXE.resolve()
+            if not helper_path.is_file():
+                helper_path = workdir / "placeholder-helper.exe"
+                helper_path.write_bytes(b"placeholder")
+            helper_json = json.dumps(str(helper_path))
+            _apply_plan(
+                [
+                    "plugin",
+                    "configure",
+                    PLUGIN_ID,
+                    "--scope",
+                    "workdir",
+                    "-C",
+                    str(workdir),
+                    "--bind-input",
+                    f"helper={helper_json}",
+                ],
+                env=env,
+                cwd=workdir,
+            )
+            _apply_plan(
+                [
+                    "plugin",
+                    "configure",
+                    PLUGIN_ID,
+                    "--scope",
+                    "workdir",
+                    "-C",
+                    str(workdir),
+                    "--unset-input",
+                    "helper",
+                ],
+                env=env,
+                cwd=workdir,
+            )
 
         show = _run_icode(
             ["plugin", "show", PLUGIN_ID, "--scope", "workdir", "-C", str(workdir), "--json"],
@@ -183,23 +188,24 @@ def test_g5_validate_pack_inspect_install_disable_enable_uninstall() -> None:
             env=env,
             cwd=workdir,
         )
-        _apply_plan(
-            [
-                "plugin",
-                "configure",
-                PLUGIN_ID,
-                "--scope",
-                "workdir",
-                "-C",
-                str(workdir),
-                "--consumer",
-                "Code",
-                "--attach",
-                "extensions=extension/browser",
-            ],
-            env=env,
-            cwd=workdir,
-        )
+        if sys.platform == "win32":
+            _apply_plan(
+                [
+                    "plugin",
+                    "configure",
+                    PLUGIN_ID,
+                    "--scope",
+                    "workdir",
+                    "-C",
+                    str(workdir),
+                    "--consumer",
+                    "Code",
+                    "--attach",
+                    "extensions=extension/browser",
+                ],
+                env=env,
+                cwd=workdir,
+            )
         show_029 = _run_icode(
             ["plugin", "show", PLUGIN_ID, "--scope", "workdir", "-C", str(workdir), "--json"],
             env=env,
