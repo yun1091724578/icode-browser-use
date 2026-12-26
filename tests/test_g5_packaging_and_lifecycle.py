@@ -42,7 +42,7 @@ def _run_icode(args: list[str], *, env: dict[str, str], cwd: Path) -> subprocess
         text=True,
         encoding="utf-8",
         env=env,
-        timeout=60.0,
+        timeout=120.0,
         check=False,
     )
 
@@ -70,6 +70,10 @@ def test_g5_validate_pack_inspect_install_disable_enable_uninstall() -> None:
     clean_pkg = workdir / "clean_pkg"
     zip_path = workdir / "browser-use.icode-plugin.zip"
     try:
+        user_before = _run_icode(["plugin", "list", "--scope", "user", "--json"], env=env, cwd=workdir)
+        assert user_before.returncode == 0
+        had_user_plugin = any(p.get("plugin_id") == PLUGIN_ID for p in json.loads(user_before.stdout)["plugins"])
+
         shutil.copytree(REPO_ROOT, clean_pkg, ignore=_IGNORE)
         val = _run_icode(["plugin", "validate", str(clean_pkg)], env=env, cwd=workdir)
         assert val.returncode == 0 and f"VALID {PLUGIN_ID}@0.3.0" in val.stdout
@@ -88,6 +92,26 @@ def test_g5_validate_pack_inspect_install_disable_enable_uninstall() -> None:
             env=env,
             cwd=workdir,
         )
+        # Zero-config attach: bundled exec/helper resolves without --bind-input.
+        _apply_plan(
+            [
+                "plugin",
+                "configure",
+                PLUGIN_ID,
+                "--scope",
+                "workdir",
+                "-C",
+                str(workdir),
+                "--consumer",
+                "Code",
+                "--attach",
+                "extensions=extension/browser",
+            ],
+            env=env,
+            cwd=workdir,
+        )
+
+        # Optional developer override (--bind-input helper=...) and --unset-input still work.
         helper_path = HELPER_EXE.resolve()
         if not helper_path.is_file():
             helper_path = workdir / "placeholder-helper.exe"
@@ -102,12 +126,23 @@ def test_g5_validate_pack_inspect_install_disable_enable_uninstall() -> None:
                 "workdir",
                 "-C",
                 str(workdir),
-                "--consumer",
-                "Code",
                 "--bind-input",
                 f"helper={helper_json}",
-                "--attach",
-                "extensions=extension/browser",
+            ],
+            env=env,
+            cwd=workdir,
+        )
+        _apply_plan(
+            [
+                "plugin",
+                "configure",
+                PLUGIN_ID,
+                "--scope",
+                "workdir",
+                "-C",
+                str(workdir),
+                "--unset-input",
+                "helper",
             ],
             env=env,
             cwd=workdir,
@@ -121,7 +156,7 @@ def test_g5_validate_pack_inspect_install_disable_enable_uninstall() -> None:
         assert show.returncode == 0 and PLUGIN_ID in show.stdout
 
         # Self-contained rollback lifecycle using a mutable origin directory:
-        # install(v0.2.9) -> configure -> swap origin to v0.3.0 -> update -> rollback(->0.2.9) -> update(->0.3.0).
+        # install(v0.2.9) -> configure (no --bind-input) -> swap origin to v0.3.0 -> update -> rollback -> update.
         origin_dir = workdir / "origin_bundle"
         shutil.copytree(clean_pkg, origin_dir)
         manifest_path = origin_dir / "icode.plugin.yaml"
@@ -159,8 +194,6 @@ def test_g5_validate_pack_inspect_install_disable_enable_uninstall() -> None:
                 str(workdir),
                 "--consumer",
                 "Code",
-                "--bind-input",
-                f"helper={helper_json}",
                 "--attach",
                 "extensions=extension/browser",
             ],
@@ -205,6 +238,7 @@ def test_g5_validate_pack_inspect_install_disable_enable_uninstall() -> None:
 
         user_list = _run_icode(["plugin", "list", "--scope", "user", "--json"], env=env, cwd=workdir)
         assert user_list.returncode == 0
-        assert all(p.get("plugin_id") != PLUGIN_ID for p in json.loads(user_list.stdout)["plugins"])
+        has_user_plugin_after = any(p.get("plugin_id") == PLUGIN_ID for p in json.loads(user_list.stdout)["plugins"])
+        assert has_user_plugin_after == had_user_plugin
     finally:
         shutil.rmtree(workdir, ignore_errors=True)

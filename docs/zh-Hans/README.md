@@ -11,18 +11,25 @@
 - `browser_state` — 只读状态缓存上下文（绝不启动 Chrome）。
 - `skill/browser` — 指导模型编写安全短 JS 的 5 条核心工作流规则。
 
-## 安装与配置（默认关闭）
+## 安装与配置（免装 Rust / Visual Studio，默认关闭）
+
+在 Windows 11 x64 上，插件已内置 `bin/win-amd64/browser-js-helper.exe`（仅依赖系统 DLL、免装 Rust / Visual Studio / VC++ 运行库，由 iCode 插件仓做 SHA-256 校验；运行时按 SHA-256 原子暂存到扩展可写的 `data_dir/bin` 再授予 AppContainer RX ACL，保持插件仓只读）。本机仍需安装 Chrome 或 Microsoft Edge（Windows 11 已预装 Edge）。
 
 ```powershell
-icode plugin install https://github.com/yun1091724578/icode-browser-use.git --scope workdir --select skill/browser
-git clone https://github.com/yun1091724578/icode-browser-use.git
-cargo build --locked --release --manifest-path .\icode-browser-use\native\browser-js\Cargo.toml
-$helper = (Resolve-Path .\icode-browser-use\native\browser-js\target\release\browser-js-helper.exe).Path
-$inputRef = 'helper=' + (ConvertTo-Json -Compress -InputObject $helper)
-icode plugin configure yun1091724578/browser-use --scope workdir --consumer Code --bind-input $inputRef --attach extensions=extension/browser
+icode plugin install https://github.com/yun1091724578/icode-browser-use.git --scope user --select skill/browser
+icode plugin configure yun1091724578/browser-use --scope user --consumer Code --attach extensions=extension/browser
 ```
 
-可随时通过 `icode plugin disable yun1091724578/browser-use --scope workdir` 或 `icode plugin uninstall yun1091724578/browser-use --scope workdir` 停用或卸载。
+未安装 Git 时，可直接从 GitHub Release 压缩包安装：
+
+```powershell
+icode plugin install https://github.com/yun1091724578/icode-browser-use/releases/download/v0.3.0/icode-browser-use-v0.3.0.icode-plugin.zip --scope user --select skill/browser
+icode plugin configure yun1091724578/browser-use --scope user --consumer Code --attach extensions=extension/browser
+```
+
+开发者可选覆盖：配置时传 `--bind-input helper=<json-quoted-exe-path>` 可用自编译的 `browser-js-helper.exe` 覆盖内置二进制。
+
+可随时通过 `icode plugin disable yun1091724578/browser-use --scope user` 或 `icode plugin uninstall yun1091724578/browser-use --scope user` 停用或卸载。
 
 ## 明确契约边界
 

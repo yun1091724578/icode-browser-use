@@ -516,6 +516,10 @@ async def test_egress_redacts_secrets_on_fast_path_truncated_and_adapter_outputs
 
     reg = BrowserRegistry(factory=lambda _o, _c: _RedactionDriver(), config=cfg)  # type: ignore[arg-type]
     monkeypatch.setattr(adapter_mod, "_fallback_registry", reg)
+
+    def _no_resource(name: str) -> Path:
+        raise KeyError(name)
+
     ctx = SimpleNamespace(
         runtime=None,
         inputs={},
@@ -523,6 +527,7 @@ async def test_egress_redacts_secrets_on_fast_path_truncated_and_adapter_outputs
         invocation_type="turn",
         invocation_id="inv-1",
         binding_id="default",
+        resource_path=_no_resource,
     )
     opened = json.loads(await adapter_mod.browser_open(ctx, "http://127.0.0.1:9/page"))  # type: ignore[arg-type]
     assert "SKU\u00a0-01" in opened["title"]

@@ -3,8 +3,14 @@ id: yun1091724578/browser-use
 name: Browser Use
 description: Run scoped JavaScript against an isolated local Chrome browser.
 version: 0.3.0
+executable_files:
+  - bin/win-amd64/browser-js-helper.exe
 inputs:
-  helper: {type: path, kind: file}
+  helper: {type: path, kind: file, optional: true}
+resources:
+  exec/helper:
+    variants:
+      - {os: windows, arch: amd64, path: bin/win-amd64/browser-js-helper.exe}
 components:
   extension/browser:
     path: icode_browser_use
@@ -17,3 +23,7 @@ components:
       tools: [browser_open, browser_query, browser_run, browser_close]
   skill/browser:
     path: skills/browser
+bindings:
+  extension/browser:
+    resources:
+      helper: {ref: exec/helper}

@@ -117,10 +117,17 @@ def test_gate_4_line_ceiling_zero_asserts_and_no_semantic_params() -> None:
 
 
 def test_gate_5_prb_manifest_exports() -> None:
+    import struct
+
     manifest = yaml.safe_load((REPO_ROOT / "icode.plugin.yaml").read_text(encoding="utf-8"))
     assert manifest["id"] == "yun1091724578/browser-use"
     assert manifest["version"] == "0.3.0"
-    assert manifest["inputs"]["helper"] == {"type": "path", "kind": "file"}
+    assert manifest["inputs"]["helper"] == {"type": "path", "kind": "file", "optional": True}
+    assert manifest["executable_files"] == ["bin/win-amd64/browser-js-helper.exe"]
+    assert manifest["resources"]["exec/helper"]["variants"] == [
+        {"os": "windows", "arch": "amd64", "path": "bin/win-amd64/browser-js-helper.exe"}
+    ]
+    assert manifest["bindings"]["extension/browser"]["resources"] == {"helper": {"ref": "exec/helper"}}
     ext = manifest["components"]["extension/browser"]
     assert ext["default_enabled"] is False
     assert ext["inputs"] == ["helper"]
@@ -130,6 +137,45 @@ def test_gate_5_prb_manifest_exports() -> None:
     assert exports["tools"] == ["browser_open", "browser_query", "browser_run", "browser_close"]
     assert manifest["components"]["skill/browser"] == {"path": "skills/browser"}
     assert (REPO_ROOT / "skills" / "browser" / "SKILL.md").is_file()
+
+    bundled = REPO_ROOT / "bin" / "win-amd64" / "browser-js-helper.exe"
+    assert bundled.is_file(), f"Missing bundled Windows helper binary: {bundled}"
+    data = bundled.read_bytes()
+    assert len(data) <= 16 * 1024 * 1024, f"Bundled helper exceeds 16 MiB store limit: {len(data)}"
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    assert data[pe : pe + 4] == b"PE\x00\x00"
+    num_sec = struct.unpack_from("<H", data, pe + 6)[0]
+    opt_sz = struct.unpack_from("<H", data, pe + 20)[0]
+    magic = struct.unpack_from("<H", data, pe + 24)[0]
+    dd_off = pe + 24 + (112 if magic == 0x20B else 96)
+    imp_rva = struct.unpack_from("<I", data, dd_off + 8)[0]
+    sec_off = pe + 24 + opt_sz
+    secs: list[tuple[int, int, int]] = []
+    for i in range(num_sec):
+        vsz, vrva, rsz, rptr = struct.unpack_from("<IIII", data, sec_off + i * 40 + 8)
+        secs.append((vrva, max(vsz, rsz), rptr))
+
+    def _rva_to_off(rva: int) -> int | None:
+        for vrva, sz, rptr in secs:
+            if vrva <= rva < vrva + sz:
+                return rptr + (rva - vrva)
+        return None
+
+    off = _rva_to_off(imp_rva)
+    dlls: list[str] = []
+    while off is not None:
+        vals = struct.unpack_from("<IIIII", data, off)
+        if not any(vals):
+            break
+        noff = _rva_to_off(vals[3])
+        if noff is None:
+            break
+        end = data.index(b"\x00", noff)
+        dlls.append(data[noff:end].decode("ascii", "replace"))
+        off += 20
+    banned = ("vcruntime", "msvcp", "libgcc", "libwinpthread", "libstdc++")
+    bad = [d for d in dlls if any(tok in d.lower() for tok in banned)]
+    assert not bad, f"Bundled helper imports non-OS runtime DLLs: {bad} (all={dlls})"
 
 
 _RAW_DOM_PROP_RE = re.compile(

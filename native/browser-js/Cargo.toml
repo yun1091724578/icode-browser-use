@@ -22,6 +22,8 @@ windows-link = { path = "vendor/windows-link" }
 getrandom = { path = "vendor/getrandom" }
 
 [profile.release]
-opt-level = 2
-lto = "thin"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
 strip = "symbols"

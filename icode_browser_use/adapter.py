@@ -9,9 +9,14 @@ and the cache-only ``browser_state`` context with ``@extension.runtime(scope="se
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import hashlib
 import json
+import os
+import secrets
 import time
 from dataclasses import replace
+from pathlib import Path
 from typing import Annotated
 
 from chrys.extensions import Extension, SessionRuntimeContext, ToolContext, ToolError, TurnContext
@@ -57,6 +62,72 @@ class BrowserSessionRuntime:
 
 
 _fallback_registry = BrowserRegistry()
+_STAGED_HELPER_CACHE: dict[tuple[str, int, int, str], str] = {}
+
+
+def _file_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest().lower()
+
+
+def _stage_bundled_helper(bundled: Path, data_dir: Path) -> str:
+    """Copy a read-only PluginStore helper into writable ``data_dir/bin`` keyed by SHA-256.
+
+    ``sandbox_win32.py`` adds AppContainer RX ACEs to the executed binary, so
+    staging avoids mutating NTFS DACLs inside iCode's immutable PluginStore.
+    """
+    if not bundled.is_absolute() or not bundled.is_file():
+        return str(bundled)
+    try:
+        st = bundled.stat()
+        cache_key = (str(bundled), st.st_mtime_ns, st.st_size, str(data_dir))
+        cached = _STAGED_HELPER_CACHE.get(cache_key)
+        if cached is not None:
+            cached_path = Path(cached)
+            if not cached_path.is_symlink() and cached_path.is_file():
+                return cached
+        raw = bundled.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest().lower()
+        bin_dir = data_dir / "bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        staged = bin_dir / f"browser-js-helper-{digest[:16]}.exe"
+        if staged.is_symlink():
+            staged.unlink()
+        if not (staged.is_file() and _file_sha256(staged) == digest):
+            tmp_path = bin_dir / f".browser-js-helper-{os.getpid()}-{secrets.token_hex(6)}.tmp"
+            try:
+                with tmp_path.open("wb") as handle:
+                    handle.write(raw)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(tmp_path, staged)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    tmp_path.unlink(missing_ok=True)
+                raise
+            if _file_sha256(staged) != digest:
+                raise BrowserError("unavailable", "Staged browser-js helper failed SHA-256 verification.")
+        for entry in bin_dir.glob("browser-js-helper-*.exe"):
+            if entry.name != staged.name:
+                with contextlib.suppress(OSError):
+                    entry.unlink()
+        staged_str = str(staged)
+        _STAGED_HELPER_CACHE[cache_key] = staged_str
+        return staged_str
+    except OSError as exc:
+        raise BrowserError("unavailable", f"Failed to stage bundled browser-js helper: {exc}") from exc
+
+
+def _resolve_helper_path(ctx: SessionRuntimeContext | ToolContext, *, fallback: str = "") -> str:
+    explicit = str(ctx.inputs.get("helper") or "").strip()
+    if explicit:
+        return explicit
+    try:
+        bundled = ctx.resource_path("helper")
+    except KeyError:
+        bundled = None
+    if bundled is not None:
+        return _stage_bundled_helper(bundled, ctx.data_dir)
+    return fallback.strip()
 
 
 def configure_for_testing(factory: DriverFactory, config: BrowserConfig | None = None) -> None:
@@ -70,7 +141,7 @@ def _active_registry(ctx: ToolContext) -> BrowserRegistry:
 
 
 def _resolve_owner(ctx: ToolContext, reg: BrowserRegistry, *, allow_when_closing: bool = False) -> Owner:
-    helper = str(ctx.inputs.get("helper") or "")
+    helper = "" if allow_when_closing else _resolve_helper_path(ctx, fallback=reg.config.helper_path)
     owner = resolve_owner(
         ctx.session_id,
         ctx.invocation_type,
@@ -91,7 +162,7 @@ def _resolve_owner(ctx: ToolContext, reg: BrowserRegistry, *, allow_when_closing
 @extension.runtime(scope="session")
 async def browser_runtime(ctx: SessionRuntimeContext) -> BrowserSessionRuntime:
     base = BrowserConfig.from_env()
-    helper = str(ctx.inputs.get("helper") or base.helper_path)
+    helper = _resolve_helper_path(ctx, fallback=base.helper_path)
     return BrowserSessionRuntime(config=replace(base, helper_path=helper))
 
 

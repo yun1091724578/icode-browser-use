@@ -11,18 +11,25 @@ Run short JavaScript inside a sandboxed pure-Rust `boa_engine` (`=0.22.0`) helpe
 - `browser_state` — read-only cache context (never launches Chrome).
 - `skill/browser` — workflow guidance for model-written JS.
 
-## Install & Configure (Default Disabled)
+## Install & Configure (Zero Rust / Zero Visual Studio)
+
+On Windows 11 x64, `bin/win-amd64/browser-js-helper.exe` is bundled inside the plugin (OS-DLL-only, SHA-256 verified by iCode's plugin store, and staged atomically into `data_dir/bin` before AppContainer RX ACL setup so the plugin store stays read-only). Local Chrome or Microsoft Edge is still required (Edge is preinstalled on Windows 11).
 
 ```powershell
-icode plugin install https://github.com/yun1091724578/icode-browser-use.git --scope workdir --select skill/browser
-git clone https://github.com/yun1091724578/icode-browser-use.git
-cargo build --locked --release --manifest-path .\icode-browser-use\native\browser-js\Cargo.toml
-$helper = (Resolve-Path .\icode-browser-use\native\browser-js\target\release\browser-js-helper.exe).Path
-$inputRef = 'helper=' + (ConvertTo-Json -Compress -InputObject $helper)
-icode plugin configure yun1091724578/browser-use --scope workdir --consumer Code --bind-input $inputRef --attach extensions=extension/browser
+icode plugin install https://github.com/yun1091724578/icode-browser-use.git --scope user --select skill/browser
+icode plugin configure yun1091724578/browser-use --scope user --consumer Code --attach extensions=extension/browser
 ```
 
-Disable or uninstall cleanly at any time with `icode plugin disable yun1091724578/browser-use --scope workdir` or `icode plugin uninstall yun1091724578/browser-use --scope workdir`.
+Without Git, install from the Release archive instead:
+
+```powershell
+icode plugin install https://github.com/yun1091724578/icode-browser-use/releases/download/v0.3.0/icode-browser-use-v0.3.0.icode-plugin.zip --scope user --select skill/browser
+icode plugin configure yun1091724578/browser-use --scope user --consumer Code --attach extensions=extension/browser
+```
+
+Optional developer override: pass `--bind-input helper=<json-quoted-exe-path>` when configuring to use a self-built `browser-js-helper.exe` instead of the bundled resource.
+
+Disable or uninstall cleanly at any time with `icode plugin disable yun1091724578/browser-use --scope user` or `icode plugin uninstall yun1091724578/browser-use --scope user`.
 
 ## Explicit Contract Boundaries
 
